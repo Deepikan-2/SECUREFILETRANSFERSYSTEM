@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>SecureTransfer — File Monitoring System</title>
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet"/>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet"/>
+<link href="{{ url_for('static', filename='style.css') }}" rel="stylesheet"/>
+</head>
+<body>
+
+<!-- ── SIDEBAR ──────────────────────────────────────────────────── -->
+<aside class="sidebar">
+  <div class="brand">
+    <div class="brand-icon">⬡</div>
+    <div>
+      <div class="brand-name">SecureTransfer</div>
+      <div class="brand-sub">Monitor v1.0</div>
+    </div>
+  </div>
+
+  <nav class="side-nav">
+    <a href="#dashboard" class="nav-item active" onclick="showTab('dashboard',this)">
+      <span class="nav-icon">▦</span> Dashboard
+    </a>
+    <a href="#upload" class="nav-item" onclick="showTab('upload',this)">
+      <span class="nav-icon">↑</span> Upload File
+    </a>
+    <a href="#logs" class="nav-item" onclick="showTab('logs',this)">
+      <span class="nav-icon">≡</span> Transfer Logs
+    </a>
+    <a href="#alerts" class="nav-item" onclick="showTab('alerts',this)">
+      <span class="nav-icon">⚠</span> Alerts
+      <span class="badge-count" id="alert-badge">{{ stats.unresolved_alerts or 0 }}</span>
+    </a>
+  </nav>
+
+  <div class="monitor-status">
+    <div class="status-dot pulse"></div>
+    <span>Monitor Active</span>
+  </div>
+</aside>
+
+<!-- ── MAIN CONTENT ──────────────────────────────────────────────── -->
+<main class="main-content">
+
+  <!-- Header -->
+  <header class="top-bar">
+    <div>
+      <h1 class="page-title" id="page-title">Dashboard</h1>
+      <div class="page-sub" id="page-time"></div>
+    </div>
+    <div class="header-actions">
+      <button class="btn-refresh" onclick="refreshAll()">↻ Refresh</button>
+    </div>
+  </header>
+
+  <!-- ── TAB: DASHBOARD ── -->
+  <div id="tab-dashboard" class="tab-content active">
+
+    <!-- Stat Cards -->
+    <div class="stats-grid">
+      <div class="stat-card">
+        <div class="stat-icon blue">↑</div>
+        <div class="stat-info">
+          <div class="stat-num" id="s-uploads">{{ stats.total_uploads or 0 }}</div>
+          <div class="stat-label">Total Uploads</div>
+        </div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon red">⚠</div>
+        <div class="stat-info">
+          <div class="stat-num" id="s-alerts">{{ stats.unresolved_alerts or 0 }}</div>
+          <div class="stat-label">Active Alerts</div>
+        </div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon yellow">⚑</div>
+        <div class="stat-info">
+          <div class="stat-num" id="s-suspicious">{{ stats.suspicious_files or 0 }}</div>
+          <div class="stat-label">Suspicious Files</div>
+        </div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon green">🔒</div>
+        <div class="stat-info">
+          <div class="stat-num" id="s-encrypted">{{ stats.encrypted_files or 0 }}</div>
+          <div class="stat-label">Encrypted Files</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Recent Activity + Alerts side by side -->
+    <div class="two-col">
+
+      <div class="panel">
+        <div class="panel-header">
+          <span>Recent Activity</span>
+          <span class="panel-action" onclick="showTab('logs', document.querySelector('[href=\'#logs\']'))">View All →</span>
+        </div>
+        <table class="data-table">
+          <thead>
+            <tr><th>File</th><th>Action</th><th>Status</th><th>Time</th></tr>
+          </thead>
+          <tbody id="recent-logs-body">
+            {% for log in recent_logs %}
+            <tr>
+              <td class="mono truncate" title="{{ log.filename }}">{{ log.filename }}</td>
+              <td><span class="tag tag-action">{{ log.action }}</span></td>
+              <td>
+                <span class="tag {{ 'tag-danger' if log.status == 'suspicious' else 'tag-ok' }}">
+                  {{ log.status }}
+                </span>
+              </td>
+              <td class="mono text-dim">{{ log.timestamp[11:] }}</td>
+            </tr>
+            {% else %}
+            <tr><td colspan="4" class="text-center text-dim">No activity yet</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <span>Active Alerts</span>
+          <span class="panel-action" onclick="showTab('alerts', document.querySelector('[href=\'#alerts\']'))">View All →</span>
+        </div>
+        <div id="recent-alerts-body">
+          {% for alert in recent_alerts %}
+          <div class="alert-card {{ 'alert-high' if alert.severity == 'high' else ('alert-med' if alert.severity == 'medium' else 'alert-low') }}">
+            <div class="alert-row">
+              <span class="alert-type">{{ alert.alert_type }}</span>
+              <span class="alert-sev">{{ alert.severity }}</span>
+            </div>
+            <div class="alert-desc">{{ alert.description }}</div>
+            <div class="alert-meta">{{ alert.filename }} · {{ alert.timestamp[11:] }}</div>
+          </div>
+          {% else %}
+          <div class="text-center text-dim" style="padding:2rem">✓ No active alerts</div>
+          {% endfor %}
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- ── TAB: UPLOAD ── -->
+  <div id="tab-upload" class="tab-content">
+    <div class="upload-zone-wrap">
+      <div class="panel upload-panel">
+        <div class="panel-header"><span>Upload & Encrypt File</span></div>
+
+        <div class="drop-zone" id="drop-zone">
+          <div class="drop-icon">⬆</div>
+          <div class="drop-title">Drag & drop file here</div>
+          <div class="drop-sub">or click to browse</div>
+          <input type="file" id="file-input" class="file-hidden" onchange="handleFileSelect(this)"/>
+        </div>
+
+        <div class="file-preview" id="file-preview" style="display:none">
+          <div class="preview-icon">📄</div>
+          <div class="preview-info">
+            <div class="preview-name" id="preview-name">—</div>
+            <div class="preview-size" id="preview-size">—</div>
+          </div>
+          <button class="btn-clear" onclick="clearFile()">✕</button>
+        </div>
+
+        <div class="upload-meta">
+          <div class="meta-item"><span>🔒</span> Files are AES-128 encrypted after upload</div>
+          <div class="meta-item"><span>🔍</span> Automatic threat analysis on every file</div>
+          <div class="meta-item"><span>#</span> SHA-256 hash integrity check</div>
+        </div>
+
+        <button class="btn-upload" id="upload-btn" onclick="uploadFile()" disabled>
+          Upload & Secure
+        </button>
+
+        <!-- Upload Result -->
+        <div id="upload-result" style="display:none"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── TAB: LOGS ── -->
+  <div id="tab-logs" class="tab-content">
+    <div class="panel">
+      <div class="panel-header">
+        <span>Transfer Logs</span>
+        <div style="display:flex;gap:.5rem;align-items:center">
+          <input class="search-input" id="log-search" placeholder="Search files…" oninput="filterLogs()"/>
+          <button class="btn-refresh" onclick="loadLogs()">↻</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table" id="logs-table">
+          <thead>
+            <tr>
+              <th>#</th><th>Filename</th><th>Action</th>
+              <th>Size</th><th>Type</th><th>Status</th>
+              <th>Encrypted</th><th>Timestamp</th><th>Action</th>
+            </tr>
+          </thead>
+          <tbody id="logs-tbody">
+            <tr><td colspan="9" class="text-center text-dim">Loading…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── TAB: ALERTS ── -->
+  <div id="tab-alerts" class="tab-content">
+    <div class="panel">
+      <div class="panel-header">
+        <span>Security Alerts</span>
+        <label class="toggle-label">
+          <input type="checkbox" id="unresolved-toggle" onchange="loadAlerts()" checked/>
+          Unresolved only
+        </label>
+      </div>
+      <div id="alerts-container">
+        <div class="text-center text-dim" style="padding:2rem">Loading…</div>
+      </div>
+    </div>
+  </div>
+
+</main>
+
+<!-- ── TOAST ── -->
+<div class="toast-wrap" id="toast-wrap"></div>
+
+<!-- ── SCRIPTS ──────────────────────────────────────────────────────────── -->
+<script>
+
+// ── Clock ──────────────────────────────────────────────────────────────────
+function updateClock() {
+  const now = new Date();
+  document.getElementById("page-time").textContent =
+    now.toLocaleDateString() + " · " + now.toLocaleTimeString();
+}
+setInterval(updateClock, 1000);
+updateClock();
+
+// ── Tab Switching ──────────────────────────────────────────────────────────
+function showTab(name, el) {
+  document.querySelectorAll(".tab-content").forEach(t => t.classList.remove("active"));
+  document.querySelectorAll(".nav-item").forEach(n => n.classList.remove("active"));
+  document.getElementById("tab-" + name).classList.add("active");
+  document.getElementById("page-title").textContent =
+    {dashboard:"Dashboard", upload:"Upload File", logs:"Transfer Logs", alerts:"Security Alerts"}[name];
+  if (el) el.classList.add("active");
+  if (name === "logs") loadLogs();
+  if (name === "alerts") loadAlerts();
+}
+
+// ── Upload ─────────────────────────────────────────────────────────────────
+let selectedFile = null;
+
+document.getElementById("drop-zone").addEventListener("click", () => {
+  document.getElementById("file-input").click();
+});
+
+document.getElementById("drop-zone").addEventListener("dragover", e => {
+  e.preventDefault();
+  e.currentTarget.classList.add("dragover");
+});
+
+document.getElementById("drop-zone").addEventListener("dragleave", e => {
+  e.currentTarget.classList.remove("dragover");
+});
+
+document.getElementById("drop-zone").addEventListener("drop", e => {
+  e.preventDefault();
+  e.currentTarget.classList.remove("dragover");
+  const file = e.dataTransfer.files[0];
+  if (file) setFile(file);
+});
+
+function handleFileSelect(input) {
+  if (input.files[0]) setFile(input.files[0]);
+}
+
+function setFile(file) {
+  selectedFile = file;
+  document.getElementById("drop-zone").style.display = "none";
+  document.getElementById("file-preview").style.display = "flex";
+  document.getElementById("preview-name").textContent = file.name;
+  document.getElementById("preview-size").textContent = formatSize(file.size);
+  document.getElementById("upload-btn").disabled = false;
+  document.getElementById("upload-result").style.display = "none";
+}
+
+function clearFile() {
+  selectedFile = null;
+  document.getElementById("drop-zone").style.display = "flex";
+  document.getElementById("file-preview").style.display = "none";
+  document.getElementById("upload-btn").disabled = true;
+  document.getElementById("file-input").value = "";
+}
+
+async function uploadFile() {
+  if (!selectedFile) return;
+  const btn = document.getElementById("upload-btn");
+  btn.textContent = "Uploading…";
+  btn.disabled = true;
+
+  const form = new FormData();
+  form.append("file", selectedFile);
+
+  try {
+    const res = await fetch("/upload", { method: "POST", body: form });
+    const data = await res.json();
+
+    const resultEl = document.getElementById("upload-result");
+    resultEl.style.display = "block";
+
+    if (data.success) {
+      resultEl.innerHTML = `
+        <div class="result-card result-ok">
+          <div class="result-title">✓ ${data.message}</div>
+          <div class="result-grid">
+            <div><span>File</span><strong>${data.filename}</strong></div>
+            <div><span>Encrypted As</span><strong class="mono">${data.encrypted_as}</strong></div>
+            <div><span>Size</span><strong>${data.size}</strong></div>
+            <div><span>SHA-256</span><strong class="mono">${data.hash}</strong></div>
+            <div><span>Status</span><strong class="${data.status === 'suspicious' ? 'text-danger' : 'text-ok'}">${data.status.toUpperCase()}</strong></div>
+            ${data.alerts > 0 ? `<div><span>Alerts</span><strong class="text-danger">${data.alerts} threat(s) detected</strong></div>` : ""}
+          </div>
+        </div>
+      `;
+      toast("File uploaded and encrypted successfully!", "success");
+      updateStatCards();
+      clearFile();
+    } else {
+      resultEl.innerHTML = `<div class="result-card result-err">✕ ${data.message}</div>`;
+      toast(data.message, "error");
+    }
+  } catch (err) {
+    toast("Upload failed: " + err.message, "error");
+  }
+
+  btn.textContent = "Upload & Secure";
+  btn.disabled = false;
+}
+
+// ── Logs ───────────────────────────────────────────────────────────────────
+async function loadLogs() {
+  const tbody = document.getElementById("logs-tbody");
+  tbody.innerHTML = `<tr><td colspan="9" class="text-center text-dim">Loading…</td></tr>`;
+  try {
+    const res = await fetch("/api/logs?limit=100");
+    const logs = await res.json();
+    renderLogs(logs);
+  } catch(e) {
+    tbody.innerHTML = `<tr><td colspan="9" class="text-center text-dim">Failed to load logs.</td></tr>`;
+  }
+}
+
+let _allLogs = [];
+
+async function renderLogs(logs) {
+  _allLogs = logs;
+  const tbody = document.getElementById("logs-tbody");
+  if (!logs.length) {
+    tbody.innerHTML = `<tr><td colspan="9" class="text-center text-dim">No logs yet.</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = logs.map(l => `
+    <tr>
+      <td class="mono text-dim">${l.id}</td>
+      <td class="mono truncate" style="max-width:160px" title="${l.filename}">${l.filename}</td>
+      <td><span class="tag tag-action">${l.action}</span></td>
+      <td class="mono">${formatSize(l.filesize || 0)}</td>
+      <td class="mono">${l.filetype || "—"}</td>
+      <td><span class="tag ${l.status === 'suspicious' ? 'tag-danger' : 'tag-ok'}">${l.status}</span></td>
+      <td>${l.encrypted ? '<span class="tag tag-enc">🔒 YES</span>' : '<span class="tag tag-plain">NO</span>'}</td>
+      <td class="mono text-dim" style="font-size:.75rem">${l.timestamp}</td>
+      <td>${l.encrypted ? `<button class="btn-dl" onclick="downloadFile(${l.id})">↓</button>` : "—"}</td>
+    </tr>
+  `).join("");
+}
+
+function filterLogs() {
+  const q = document.getElementById("log-search").value.toLowerCase();
+  const filtered = _allLogs.filter(l =>
+    l.filename.toLowerCase().includes(q) ||
+    l.action.toLowerCase().includes(q) ||
+    l.status.toLowerCase().includes(q)
+  );
+  renderLogs(filtered);
+}
+
+function downloadFile(id) {
+  toast("Decrypting and downloading…", "info");
+  window.location.href = `/download/${id}`;
+}
+
+// ── Alerts ─────────────────────────────────────────────────────────────────
+async function loadAlerts() {
+  const container = document.getElementById("alerts-container");
+  container.innerHTML = `<div class="text-center text-dim" style="padding:2rem">Loading…</div>`;
+  const unresolved = document.getElementById("unresolved-toggle").checked;
+  try {
+    const res = await fetch(`/api/alerts?limit=50&unresolved=${unresolved}`);
+    const alerts = await res.json();
+    if (!alerts.length) {
+      container.innerHTML = `<div class="text-center text-dim" style="padding:2rem">✓ No alerts found</div>`;
+      return;
+    }
+    container.innerHTML = alerts.map(a => `
+      <div class="alert-card ${a.severity === 'high' ? 'alert-high' : (a.severity === 'medium' ? 'alert-med' : 'alert-low')}" id="alert-${a.id}">
+        <div class="alert-row">
+          <span class="alert-type">${a.alert_type}</span>
+          <span class="alert-sev">${a.severity}</span>
+          ${a.resolved ? '<span class="tag tag-ok">Resolved</span>' : `<button class="btn-resolve" onclick="resolveAlert(${a.id})">Resolve</button>`}
+        </div>
+        <div class="alert-desc">${a.description}</div>
+        <div class="alert-meta">${a.filename} · ${a.timestamp}</div>
+      </div>
+    `).join("");
+  } catch(e) {
+    container.innerHTML = `<div class="text-center text-dim" style="padding:2rem">Failed to load alerts.</div>`;
+  }
+}
+
+async function resolveAlert(id) {
+  await fetch(`/api/alerts/resolve/${id}`, { method: "POST" });
+  document.getElementById("alert-" + id)?.remove();
+  toast("Alert resolved.", "success");
+  updateStatCards();
+}
+
+// ── Stats ──────────────────────────────────────────────────────────────────
+async function updateStatCards() {
+  try {
+    const res = await fetch("/api/stats");
+    const s = await res.json();
+    document.getElementById("s-uploads").textContent = s.total_uploads || 0;
+    document.getElementById("s-alerts").textContent = s.unresolved_alerts || 0;
+    document.getElementById("s-suspicious").textContent = s.suspicious_files || 0;
+    document.getElementById("s-encrypted").textContent = s.encrypted_files || 0;
+    document.getElementById("alert-badge").textContent = s.unresolved_alerts || 0;
+  } catch(e) {}
+}
+
+function refreshAll() {
+  updateStatCards();
+  const active = document.querySelector(".tab-content.active").id.replace("tab-","");
+  if (active === "logs") loadLogs();
+  if (active === "alerts") loadAlerts();
+  toast("Refreshed.", "info");
+}
+
+// ── Toast ──────────────────────────────────────────────────────────────────
+function toast(msg, type = "info") {
+  const wrap = document.getElementById("toast-wrap");
+  const t = document.createElement("div");
+  t.className = `toast toast-${type}`;
+  t.textContent = msg;
+  wrap.appendChild(t);
+  setTimeout(() => t.classList.add("show"), 10);
+  setTimeout(() => { t.classList.remove("show"); setTimeout(() => t.remove(), 400); }, 3500);
+}
+
+// ── Helpers ────────────────────────────────────────────────────────────────
+function formatSize(bytes) {
+  if (!bytes) return "0 B";
+  if (bytes < 1024) return bytes + " B";
+  if (bytes < 1048576) return (bytes/1024).toFixed(1) + " KB";
+  return (bytes/1048576).toFixed(1) + " MB";
+}
+
+// Auto-refresh stats every 30s
+setInterval(updateStatCards, 30000);
+
+</script>
+</body>
+</html>

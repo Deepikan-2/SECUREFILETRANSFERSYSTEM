@@ -1,0 +1,5 @@
+flask==3.0.3
+watchdog==4.0.1
+cryptography==42.0.8
+sqlalchemy==2.0.30
+werkzeug==3.0.3
